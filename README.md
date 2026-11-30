@@ -15,7 +15,56 @@ Claude Desktop / Claude Code
                                                               jcode TUI / jcode Desktop
 ```
 
-## Install
+## Quick install (copy and paste)
+
+### Claude Code
+
+Paste this into Claude Code:
+
+````text
+Install the jcode-mcp MCP server and its skill for me.
+
+1. Ask me which directory my projects live in. Use it as JCODE_MCP_ALLOWED_ROOTS (agents may only work inside it).
+2. Run: claude mcp add jcode --scope user -e JCODE_MCP_AUTOSTART_BRIDGE=1 -e JCODE_MCP_ALLOWED_ROOTS=<that directory> -- npx -y github:ymatrix1/jcode-mcp
+3. Install the skill: mkdir -p ~/.claude/skills/orchestrate-jcode && curl -fsSL https://raw.githubusercontent.com/ymatrix1/jcode-mcp/main/skills/orchestrate-jcode/SKILL.md -o ~/.claude/skills/orchestrate-jcode/SKILL.md
+4. Run `claude mcp list` and show me the jcode entry's status.
+5. Tell me to restart Claude Code, and that jcode needs a working provider login (an API key is safest) before agents can do real work.
+````
+
+It needs Node 20 or newer. The first start builds the package from GitHub, so it takes a minute.
+
+### Claude Desktop
+
+Add this to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`), set the directory, then fully quit and reopen Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "jcode": {
+      "command": "npx",
+      "args": ["-y", "github:ymatrix1/jcode-mcp"],
+      "env": {
+        "JCODE_MCP_AUTOSTART_BRIDGE": "1",
+        "JCODE_MCP_ALLOWED_ROOTS": "/path/to/your/projects"
+      }
+    }
+  }
+}
+```
+
+On Windows, use `"command": "cmd"` and `"args": ["/c", "npx", "-y", "github:ymatrix1/jcode-mcp"]`. Windows is the least tested platform.
+
+### Check it works
+
+Paste into Claude:
+
+````text
+Use the jcode tools to list_jcode_sessions, then spawn a read-only jcode agent in a scratch git repo (in its own worktree) that lists the files and summarizes them. Wait for it and show me its output.
+````
+
+If the result carries a `warning` about no output, jcode has no working provider login.
+
+## Install from source
 
 Requires Node 20 or newer. The jcode runtime ships inside the SDK package, so no separate jcode install is needed (installing jcode yourself works too).
 
