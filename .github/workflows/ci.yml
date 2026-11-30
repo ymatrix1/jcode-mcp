@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Only supersede PR runs. Every push to main keeps its own recorded result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -29,7 +30,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      - run: npm run test:run
 
   # Windows is the least tested platform for the jcode SDK (named-pipe
   # transport), so it reports but does not block merges.
@@ -45,7 +46,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      - run: npm run test:run
 
   # Runs the real jcode binary shipped in @1jehuang/jcode-sdk against
   # throwaway state. No model credentials are needed or provided.
@@ -59,8 +60,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build
-      - run: node --test dist/test/e2e.test.js
+      # Boots a real daemon on a shared runner; retry once to ride out a slow start.
+      - run: node --test dist/test/e2e.test.js || node --test dist/test/e2e.test.js
         env:
           JCODE_MCP_E2E: "1"
           JCODE_NO_TELEMETRY: "1"

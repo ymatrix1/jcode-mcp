@@ -24,18 +24,20 @@ Paste this into Claude Code:
 ````text
 Install the jcode-mcp MCP server and its skill for me.
 
-1. Ask me which directory my projects live in. Use it as JCODE_MCP_ALLOWED_ROOTS (agents may only work inside it).
-2. Run: claude mcp add jcode --scope user -e JCODE_MCP_AUTOSTART_BRIDGE=1 -e JCODE_MCP_ALLOWED_ROOTS=<that directory> -- npx -y github:ymatrix1/jcode-mcp
-3. Install the skill: mkdir -p ~/.claude/skills/orchestrate-jcode && curl -fsSL https://raw.githubusercontent.com/ymatrix1/jcode-mcp/main/skills/orchestrate-jcode/SKILL.md -o ~/.claude/skills/orchestrate-jcode/SKILL.md
-4. Run `claude mcp list` and show me the jcode entry's status.
-5. Tell me to restart Claude Code, and that jcode needs a working provider login (an API key is safest) before agents can do real work.
+1. Ask me which directory my projects live in (an absolute path). Use it as JCODE_MCP_ALLOWED_ROOTS. Agents will start only inside it. This is not a sandbox.
+2. Warm the cache so the first connection does not time out while npm builds the package: run `npx -y github:ymatrix1/jcode-mcp --version` and wait for it to print a version.
+3. Register the server, with <DIR> replaced by that directory (on native Windows use "command": "cmd" and "args": ["/c", "npx", "-y", "github:ymatrix1/jcode-mcp"]):
+   claude mcp add-json --scope user jcode '{"command":"npx","args":["-y","github:ymatrix1/jcode-mcp"],"env":{"JCODE_MCP_AUTOSTART_BRIDGE":"1","JCODE_MCP_ALLOWED_ROOTS":"<DIR>"}}'
+4. Install the skill: mkdir -p ~/.claude/skills/orchestrate-jcode && curl -fsSL https://raw.githubusercontent.com/ymatrix1/jcode-mcp/main/skills/orchestrate-jcode/SKILL.md -o ~/.claude/skills/orchestrate-jcode/SKILL.md
+5. Run `claude mcp list` and show me the jcode entry's status.
+6. Tell me to restart Claude Code, and that jcode needs a working provider login (an API key is safest) before agents can do real work.
 ````
 
-It needs Node 20 or newer. The first start builds the package from GitHub, so it takes a minute.
+It needs Node 20 or newer. Step 2 matters: the first run builds the package from GitHub, which can take longer than a client's connect timeout.
 
 ### Claude Desktop
 
-Add this to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`), set the directory, then fully quit and reopen Claude Desktop:
+Run `npx -y github:ymatrix1/jcode-mcp --version` once in a terminal to warm the cache. Then add this to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`), set the directory, and fully quit and reopen Claude Desktop:
 
 ```json
 {
@@ -52,7 +54,15 @@ Add this to `claude_desktop_config.json` (macOS: `~/Library/Application Support/
 }
 ```
 
-On Windows, use `"command": "cmd"` and `"args": ["/c", "npx", "-y", "github:ymatrix1/jcode-mcp"]`. Windows is the least tested platform.
+On Windows (the least tested platform) use `cmd` as the command, `["/c", "npx", "-y", "github:ymatrix1/jcode-mcp"]` as the args, and escape backslashes in JSON. Separate several roots with `;`:
+
+```json
+"JCODE_MCP_ALLOWED_ROOTS": "C:\\Users\\me\\projects;D:\\work"
+```
+
+### Pin a version
+
+The commands above track `main`, so each cold start can pick up new code that runs with your permissions. For stability, install a tagged release once one exists, for example `github:ymatrix1/jcode-mcp#v0.1.0`, and fetch the skill from the same tag (`.../v0.1.0/skills/...` in the raw URL).
 
 ### Check it works
 
@@ -124,7 +134,7 @@ States: `starting`, `running`, `idle`, `failed`, `cancelled`, `disconnected`, `c
 | `JCODE_MCP_SOCKET` | SDK default | Harness API socket path. |
 | `JCODE_MCP_BINARY` | bundled | Path to a jcode binary. |
 | `JCODE_MCP_WORKTREE_ROOT` | `~/.jcode-mcp/worktrees` | Where worktrees are created. |
-| `JCODE_MCP_ALLOWED_ROOTS` | unrestricted | Directories agents may work in, separated by `:` (`;` on Windows). Strongly recommended. |
+| `JCODE_MCP_ALLOWED_ROOTS` | unrestricted | Absolute directories agents may start in, separated by `:` (`;` on Windows). Symlinks are resolved. A set but empty value is an error. This limits where an agent starts, not what it can do. Strongly recommended. |
 
 ## Seeing sessions in jcode Desktop
 
@@ -135,7 +145,7 @@ In `connect` mode this server talks to the same harness API socket that jcode De
 
 ## Safety
 
-- jcode agents run as your OS user with your provider logins. Per-session tool limits are not a sandbox. Use `JCODE_MCP_ALLOWED_ROOTS`, keep `auto_approve` off by default, and review diffs before merging.
+- jcode agents run as your OS user with your provider logins. Per-session tool limits are not a sandbox, and `JCODE_MCP_ALLOWED_ROOTS` only limits the directory an agent starts in (and the git checkout a worktree is made from). Set it anyway, keep `auto_approve` off by default, and review diffs before merging.
 - jcode picks up provider credentials it finds on the machine. If an agent turn ends with a `warning` about no output, check which provider jcode is using.
 - Using a Claude subscription login through third-party harnesses may be restricted by Anthropic's terms. Prefer an API key.
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -23,6 +23,13 @@ test("isInside handles equality, children and escapes", () => {
   assert.ok(isInside("/a/b", "/a/b/c"));
   assert.ok(!isInside("/a/b", "/a/bc"));
   assert.ok(!isInside("/a/b", "/a/b/../c"));
+  assert.ok(!isInside("/a/b", "/a"));
+});
+
+test("isInside accepts children whose names start with two dots", () => {
+  assert.ok(isInside("/a/b", "/a/b/..cache"));
+  assert.ok(isInside("/a/b", "/a/b/..cache/x"));
+  assert.ok(!isInside("/a/b", "/a/b/../x"));
 });
 
 test("spawn creates, titles and starts a turn, then reports idle with the final text", async () => {
@@ -188,4 +195,43 @@ test("an empty turn with no tool calls is flagged instead of looking like succes
   client.runs[1]!.finish({ finalText: "" });
   await manager.wait([id], 1000);
   assert.equal(manager.status(id).warning, undefined);
+});
+
+function realRepo(parent: string, name: string): string {
+  const repo = path.join(parent, name);
+  mkdirSync(repo, { recursive: true });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "t");
+  writeFileSync(path.join(repo, "f"), "x");
+  git("add", ".");
+  git("commit", "-q", "-m", "i");
+  return repo;
+}
+
+test("a symlink inside an allowed root that points outside is rejected", async () => {
+  const base = mkdtempSync(path.join(os.tmpdir(), "jcode-mcp-sym-"));
+  const root = path.join(base, "root");
+  const outside = path.join(base, "outside");
+  mkdirSync(root);
+  mkdirSync(outside);
+  symlinkSync(outside, path.join(root, "link"));
+  const { manager } = setup([root]);
+  await assert.rejects(manager.spawn({ label: "a", prompt: "p", workingDir: path.join(root, "link") }), /outside JCODE_MCP_ALLOWED_ROOTS/);
+  const inside = path.join(root, "ok");
+  mkdirSync(inside);
+  assert.equal((await manager.spawn({ label: "b", prompt: "p", workingDir: inside })).state, "running");
+});
+
+test("a subdirectory of a repo outside the roots cannot be used to create a worktree", async () => {
+  const base = mkdtempSync(path.join(os.tmpdir(), "jcode-mcp-top-"));
+  const repo = realRepo(base, "repo");
+  const sub = path.join(repo, "packages", "app");
+  mkdirSync(sub, { recursive: true });
+  const { manager } = setup([sub]);
+  await assert.rejects(
+    manager.spawn({ label: "a", prompt: "p", worktree: { repo: sub, branch: "feat/z" } }),
+    /outside JCODE_MCP_ALLOWED_ROOTS/,
+  );
 });

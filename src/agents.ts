@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import path from "node:path";
 import {
   ACTIVE_STATES,
@@ -8,7 +9,7 @@ import {
   type AgentSummary,
 } from "./agent-types.js";
 import type { EventLike, HistoryMessageLike, JcodeLike, PermissionDecision, SessionInfoLike } from "./jcode-like.js";
-import { createWorktree, removeWorktree, type WorktreeSpec } from "./worktree.js";
+import { createWorktree, removeWorktree, repoToplevel, type WorktreeSpec } from "./worktree.js";
 
 export interface SpawnInput {
   /** Short stable name, such as a task or bean id. Shown in the jcode session title. */
@@ -40,7 +41,17 @@ const MAX_OUTPUT_CHARS = 20_000;
 
 export function isInside(root: string, target: string): boolean {
   const rel = path.relative(path.resolve(root), path.resolve(target));
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  // A child named "..foo" is inside; only ".." itself or "../x" escapes.
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+/** Resolves symlinks when the path exists, else falls back to lexical resolution. */
+async function canonical(target: string): Promise<string> {
+  try {
+    return await realpath(target);
+  } catch {
+    return path.resolve(target);
+  }
 }
 
 export class AgentManager {
@@ -55,13 +66,22 @@ export class AgentManager {
     this.now = options.now ?? Date.now;
   }
 
-  private assertAllowed(dir: string): string {
+  /**
+   * Checks that `dir` is absolute and, when roots are configured, inside one of
+   * them after resolving symlinks. This limits where an agent STARTS. It does not
+   * confine what a running agent can read or write.
+   */
+  private async assertAllowed(dir: string): Promise<string> {
     if (!path.isAbsolute(dir)) throw new Error(`path must be absolute: ${dir}`);
     const roots = this.options.allowedRoots;
-    if (roots && roots.length > 0 && !roots.some((root) => isInside(root, dir))) {
-      throw new Error(`${dir} is outside JCODE_MCP_ALLOWED_ROOTS`);
+    const real = await canonical(dir);
+    if (roots && roots.length > 0) {
+      const realRoots = await Promise.all(roots.map(canonical));
+      if (!realRoots.some((root) => isInside(root, real))) {
+        throw new Error(`${dir} is outside JCODE_MCP_ALLOWED_ROOTS`);
+      }
     }
-    return path.resolve(dir);
+    return real;
   }
 
   private get(id: string): AgentRecord {
@@ -79,8 +99,12 @@ export class AgentManager {
     if (!input.worktree && !input.workingDir) {
       throw new Error("provide working_dir or worktree");
     }
-    if (input.worktree) this.assertAllowed(input.worktree.repo);
-    if (input.workingDir) this.assertAllowed(input.workingDir);
+    if (input.worktree) {
+      await this.assertAllowed(input.worktree.repo);
+      // The repo may be a subdirectory of a larger checkout that lies outside the roots.
+      await this.assertAllowed(await repoToplevel(input.worktree.repo));
+    }
+    if (input.workingDir) await this.assertAllowed(input.workingDir);
     const client = await this.getClient();
     const worktree = input.worktree
       ? await createWorktree(input.worktree, this.options.worktreeRoot)

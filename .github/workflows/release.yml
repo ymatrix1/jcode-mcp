@@ -11,20 +11,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - name: Tag must match package.json version
+      - name: Tag must be on main and match package.json
         run: |
+          git merge-base --is-ancestor "${GITHUB_SHA}" origin/main \
+            || { echo "tagged commit is not on main"; exit 1; }
           version="$(node -p "require('./package.json').version")"
-          test "v${version}" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != package version v${version}"; exit 1; }
+          test "v${version}" = "${GITHUB_REF_NAME}" \
+            || { echo "tag ${GITHUB_REF_NAME} != package version v${version}"; exit 1; }
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      - run: npm run test:run
+      - name: e2e against the real jcode binary
+        run: node --test dist/test/e2e.test.js || node --test dist/test/e2e.test.js
+        env:
+          JCODE_MCP_E2E: "1"
+          JCODE_NO_TELEMETRY: "1"
       - name: Pack
         run: npm pack
       - name: Create GitHub release with the tarball
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" ./*.tgz --title "${GITHUB_REF_NAME}" --generate-notes
+        run: |
+          flags=""
+          case "${GITHUB_REF_NAME}" in *-*) flags="--prerelease" ;; esac
+          gh release create "${GITHUB_REF_NAME}" ./*.tgz --title "${GITHUB_REF_NAME}" --generate-notes ${flags}

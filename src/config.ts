@@ -8,6 +8,18 @@ export interface Config {
   allowedRoots: string[];
 }
 
+function parseRoots(raw: string | undefined): string[] {
+  if (raw === undefined) return [];
+  const roots = raw.split(path.delimiter).map((r) => r.trim()).filter(Boolean);
+  // A set-but-empty value must not silently mean "unrestricted".
+  if (roots.length === 0) {
+    throw new Error("JCODE_MCP_ALLOWED_ROOTS is set but lists no directories; unset it or give absolute paths");
+  }
+  const relative = roots.find((r) => !path.isAbsolute(r));
+  if (relative) throw new Error(`JCODE_MCP_ALLOWED_ROOTS entries must be absolute paths, got ${JSON.stringify(relative)}`);
+  return roots;
+}
+
 const truthy = (value: string | undefined) => value === "1" || value === "true";
 
 /**
@@ -35,6 +47,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       clientName: "jcode-mcp",
     },
     worktreeRoot: env.JCODE_MCP_WORKTREE_ROOT ?? path.join(os.homedir(), ".jcode-mcp", "worktrees"),
-    allowedRoots: (env.JCODE_MCP_ALLOWED_ROOTS ?? "").split(path.delimiter).filter(Boolean),
+    allowedRoots: parseRoots(env.JCODE_MCP_ALLOWED_ROOTS),
   };
 }

@@ -32,3 +32,18 @@ test("reads overrides from the environment", () => {
 test("rejects an unknown mode", () => {
   assert.throws(() => loadConfig({ JCODE_MCP_MODE: "fast" }), /must be "connect" or "launch"/);
 });
+
+test("a set but empty or degenerate allowed-roots value is an error, not unrestricted", () => {
+  for (const bad of ["", "   ", path.delimiter, ` ${path.delimiter} `]) {
+    assert.throws(() => loadConfig({ JCODE_MCP_ALLOWED_ROOTS: bad }), /lists no directories/, JSON.stringify(bad));
+  }
+});
+
+test("relative allowed roots are rejected", () => {
+  assert.throws(() => loadConfig({ JCODE_MCP_ALLOWED_ROOTS: "projects" }), /must be absolute/);
+});
+
+test("surrounding whitespace in roots is trimmed", () => {
+  const c = loadConfig({ JCODE_MCP_ALLOWED_ROOTS: ` /a ${path.delimiter} /b ` });
+  assert.deepEqual(c.allowedRoots, ["/a", "/b"]);
+});

@@ -38,12 +38,17 @@ async function git(cwd: string, args: string[]): Promise<string> {
   return stdout.trim();
 }
 
+/** Top-level directory of the git checkout containing `dir`. */
+export async function repoToplevel(dir: string): Promise<string> {
+  return git(dir, ["rev-parse", "--show-toplevel"]);
+}
+
 export async function createWorktree(spec: WorktreeSpec, root: string): Promise<CreatedWorktree> {
   assertBranchName(spec.branch);
   if (spec.base !== undefined && spec.base.startsWith("-")) {
     throw new Error(`invalid base ref: ${JSON.stringify(spec.base)}`);
   }
-  const repo = await git(spec.repo, ["rev-parse", "--show-toplevel"]);
+  const repo = await repoToplevel(spec.repo);
   await mkdir(root, { recursive: true });
   const target = path.join(root, safeDirName(spec.branch));
   const args = ["worktree", "add", "-b", spec.branch, target];
