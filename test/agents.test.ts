@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { AgentManager, isInside } from "../src/agents.js";
+import { FakeClient } from "./fake-client.js";
+
+function setup(allowedRoots: string[] = []) {
+  const client = new FakeClient();
+  const manager = new AgentManager(async () => client, {
+    worktreeRoot: mkdtempSync(path.join(os.tmpdir(), "jcode-mcp-wt-")),
+    allowedRoots,
+  });
+  return { client, manager };
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test("isInside handles equality, children and escapes", () => {
+  assert.ok(isInside("/a/b", "/a/b"));
+  assert.ok(isInside("/a/b", "/a/b/c"));
+  assert.ok(!isInside("/a/b", "/a/bc"));
+  assert.ok(!isInside("/a/b", "/a/b/../c"));
+});
+
+test("spawn creates, titles and starts a turn, then reports idle with the final text", async () => {
+  const { client, manager } = setup();
+  const summary = await manager.spawn({ label: "ns4-1", title: "organ voices", prompt: "do it", workingDir: "/tmp", model: "m1" });
+  assert.equal(summary.state, "running");
+  assert.deepEqual(client.names(), ["createSession", "renameSession", "setModel", "run"]);
+  assert.deepEqual(client.calls[1], ["renameSession", summary.id, "ns4-1: organ voices"]);
+  const run = client.runs[0]!;
+  run.emit({ ev: "tool_start", name: "bash" });
+  run.emit({ ev: "text_delta", text: "hello" });
+  run.emit({ ev: "token_usage", input: 10, output: 3 });
+  assert.deepEqual(manager.status(summary.id).recent_tools, ["bash"]);
+  run.finish({ finalText: "all done", text: "all done" });
+  await manager.wait([summary.id], 1000);
+  const done = manager.status(summary.id);
+  assert.equal(done.state, "idle");
+  assert.equal(done.tool_calls, 1);
+  assert.deepEqual(done.usage, { input: 10, output: 3 });
+  assert.equal((await manager.output(summary.id)).final_text, "all done");
+});
+
+test("a stop reason or thrown error marks the agent failed", async () => {
+  const { client, manager } = setup();
+  const a = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  const b = await manager.spawn({ label: "b", prompt: "p", workingDir: "/tmp" });
+  client.runs[0]!.finish({ stopReason: "failure", stopMessage: "provider said no" });
+  client.runs[1]!.fail(new Error("socket reset"));
+  await manager.wait([a.id, b.id], 1000, "all");
+  assert.equal(manager.status(a.id).state, "failed");
+  assert.equal(manager.status(a.id).error, "provider said no");
+  assert.equal(manager.status(b.id).state, "failed");
+  assert.equal(manager.status(b.id).error, "socket reset");
+});
+
+test("message soft-interrupts a running agent and starts a new turn on an idle one", async () => {
+  const { client, manager } = setup();
+  const { id } = await manager.spawn({ label: "a", prompt: "first", workingDir: "/tmp" });
+  await manager.message(id, "change course", true);
+  assert.deepEqual(client.calls.at(-1), ["softInterrupt", id, "change course", true]);
+  client.runs[0]!.finish({ finalText: "ok" });
+  await manager.wait([id], 1000);
+  await manager.message(id, "second");
+  assert.equal(client.runs.length, 2);
+  assert.equal(client.runs[1]!.prompt, "second");
+  assert.equal(manager.status(id).turns, 2);
+  assert.equal(manager.status(id).state, "running");
+});
+
+test("cancel marks the turn cancelled instead of failed", async () => {
+  const { client, manager } = setup();
+  const { id } = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  await manager.cancel(id);
+  client.runs[0]!.finish({ stopReason: "interrupted" });
+  await manager.wait([id], 1000);
+  assert.equal(manager.status(id).state, "cancelled");
+});
+
+test("permission requests surface, unblock wait, and are answered once", async () => {
+  const { client, manager } = setup();
+  const { id } = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  client.runs[0]!.emit({ ev: "permission_request", request_id: "r1", tool_name: "bash", description: "rm -rf x" });
+  const waited = await manager.wait([id], 1000);
+  assert.equal(waited.timed_out, false);
+  assert.equal(waited.agents[0]!.pending_permissions[0]!.requestId, "r1");
+  await manager.respondPermission(id, "r1", "deny");
+  assert.deepEqual(client.calls.at(-1), ["respondToPermission", id, "r1", "deny"]);
+  assert.equal(manager.status(id).pending_permissions.length, 0);
+  await assert.rejects(manager.respondPermission(id, "r1", "allow"), /no pending permission/);
+});
+
+test("auto_approve passes through to run and records no pending permissions", async () => {
+  const { client, manager } = setup();
+  const { id } = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp", autoApprove: true });
+  assert.equal(client.calls.at(-1)![3], true);
+  client.runs[0]!.emit({ ev: "permission_request", request_id: "r1", tool_name: "bash", description: "" });
+  assert.equal(manager.status(id).pending_permissions.length, 0);
+});
+
+test("wait times out when nothing settles, and is capped", async () => {
+  const { manager } = setup();
+  const { id } = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  const result = await manager.wait([id], 20);
+  assert.equal(result.timed_out, true);
+  assert.equal(result.agents[0]!.state, "running");
+});
+
+test("disconnect marks active agents, and a later message re-attaches and restarts", async () => {
+  const { client, manager } = setup();
+  const { id } = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  manager.handleDisconnect();
+  client.runs[0]!.fail(new Error("harness connection closed"));
+  await tick();
+  assert.equal(manager.status(id).state, "disconnected");
+  await manager.message(id, "resume");
+  assert.ok(client.names().includes("attachSession"));
+  assert.equal(manager.status(id).state, "running");
+});
+
+test("allowed roots reject directories outside them and relative paths", async () => {
+  const { manager } = setup(["/work"]);
+  await assert.rejects(manager.spawn({ label: "a", prompt: "p", workingDir: "/etc" }), /outside JCODE_MCP_ALLOWED_ROOTS/);
+  await assert.rejects(manager.spawn({ label: "a", prompt: "p", workingDir: "rel" }), /must be absolute/);
+  await assert.rejects(manager.spawn({ label: "a", prompt: "p" }), /working_dir or worktree/);
+  const ok = await manager.spawn({ label: "a", prompt: "p", workingDir: "/work/x" });
+  assert.equal(ok.state, "running");
+});
+
+test("spawn with a worktree creates it, and a failed session create removes it again", async () => {
+  const repo = mkdtempSync(path.join(os.tmpdir(), "jcode-mcp-repo-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "t");
+  writeFileSync(path.join(repo, "f"), "x");
+  git("add", ".");
+  git("commit", "-q", "-m", "i");
+
+  const { client, manager } = setup();
+  const { id, working_dir, branch } = await manager.spawn({ label: "w", prompt: "p", worktree: { repo, branch: "feat/w" } });
+  assert.equal(branch, "feat/w");
+  assert.ok(existsSync(working_dir));
+  assert.equal(client.sessions.get(id)!.working_dir, working_dir);
+
+  client.createSession = async () => {
+    throw new Error("daemon down");
+  };
+  await assert.rejects(manager.spawn({ label: "x", prompt: "p", worktree: { repo, branch: "feat/x" } }), /daemon down/);
+  assert.ok(!existsSync(path.join(path.dirname(working_dir), "feat-x")));
+});
+
+test("close cancels active work, archives on request, and forgets the agent", async () => {
+  const { client, manager } = setup();
+  const { id } = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  await manager.close(id, { archive: true });
+  assert.ok(client.names().includes("cancel"));
+  assert.ok(client.names().includes("archiveSession"));
+  assert.throws(() => manager.status(id), /unknown agent/);
+  assert.equal(manager.list().length, 0);
+});
+
+test("output with tail reads and truncates transcript history", async () => {
+  const { client, manager } = setup();
+  const { id } = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  client.history = [{ role: "assistant", content: "x".repeat(5000) }];
+  const out = await manager.output(id, 3);
+  assert.equal(out.history[0]!.content.length, 4000);
+  assert.deepEqual(client.calls.at(-1), ["peekSession", id, 3]);
+});
+
+test("an empty turn with no tool calls is flagged instead of looking like success", async () => {
+  const { client, manager } = setup();
+  const { id } = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  client.runs[0]!.finish({ finalText: "", text: "" });
+  await manager.wait([id], 1000);
+  const s = manager.status(id);
+  assert.equal(s.state, "idle");
+  assert.match(s.warning ?? "", /no output and no tool calls/);
+
+  await manager.message(id, "again");
+  assert.equal(manager.status(id).warning, undefined);
+  client.runs[1]!.emit({ ev: "tool_start", name: "read" });
+  client.runs[1]!.finish({ finalText: "" });
+  await manager.wait([id], 1000);
+  assert.equal(manager.status(id).warning, undefined);
+});

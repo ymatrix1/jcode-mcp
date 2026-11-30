@@ -1,0 +1,30 @@
+{
+  "name": "jcode-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that lets Claude orchestrate jcode agent sessions",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "jcode-mcp": "./dist/src/cli.js"
+  },
+  "main": "./dist/src/index.js",
+  "files": ["dist/src", "skills", "README.md", "LICENSE"],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {
+    "@1jehuang/jcode-sdk": "^1.2.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

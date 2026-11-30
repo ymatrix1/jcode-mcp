@@ -1,0 +1,40 @@
+import os from "node:os";
+import path from "node:path";
+import type { ProviderOptions } from "./client-provider.js";
+
+export interface Config {
+  provider: Omit<ProviderOptions, "onClose">;
+  worktreeRoot: string;
+  allowedRoots: string[];
+}
+
+const truthy = (value: string | undefined) => value === "1" || value === "true";
+
+/**
+ * Reads configuration from the environment.
+ *   JCODE_MCP_MODE              connect (default) | launch
+ *   JCODE_MCP_AUTOSTART_BRIDGE  1 to start `jcode api-bridge` when it is not running
+ *   JCODE_MCP_INHERIT_LOGINS    launch mode only, default 1; set 0 to start without the user's logins
+ *   JCODE_MCP_SOCKET            harness API socket path override
+ *   JCODE_MCP_BINARY            jcode binary path override
+ *   JCODE_MCP_WORKTREE_ROOT     where spawn_agent creates worktrees (default ~/.jcode-mcp/worktrees)
+ *   JCODE_MCP_ALLOWED_ROOTS     colon-separated directories agents may work in (default: unrestricted)
+ */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const mode = env.JCODE_MCP_MODE ?? "connect";
+  if (mode !== "connect" && mode !== "launch") {
+    throw new Error(`JCODE_MCP_MODE must be "connect" or "launch", got ${JSON.stringify(mode)}`);
+  }
+  return {
+    provider: {
+      mode,
+      ...(env.JCODE_MCP_SOCKET ? { socketPath: env.JCODE_MCP_SOCKET } : {}),
+      autostartBridge: truthy(env.JCODE_MCP_AUTOSTART_BRIDGE),
+      inheritLogins: env.JCODE_MCP_INHERIT_LOGINS !== "0",
+      ...(env.JCODE_MCP_BINARY ? { binary: env.JCODE_MCP_BINARY } : {}),
+      clientName: "jcode-mcp",
+    },
+    worktreeRoot: env.JCODE_MCP_WORKTREE_ROOT ?? path.join(os.homedir(), ".jcode-mcp", "worktrees"),
+    allowedRoots: (env.JCODE_MCP_ALLOWED_ROOTS ?? "").split(path.delimiter).filter(Boolean),
+  };
+}
