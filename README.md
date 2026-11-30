@@ -75,7 +75,7 @@ States: `starting`, `running`, `idle`, `failed`, `cancelled`, `disconnected`, `c
 | `JCODE_MCP_SOCKET` | SDK default | Harness API socket path. |
 | `JCODE_MCP_BINARY` | bundled | Path to a jcode binary. |
 | `JCODE_MCP_WORKTREE_ROOT` | `~/.jcode-mcp/worktrees` | Where worktrees are created. |
-| `JCODE_MCP_ALLOWED_ROOTS` | unrestricted | Colon-separated directories agents may work in. Strongly recommended. |
+| `JCODE_MCP_ALLOWED_ROOTS` | unrestricted | Directories agents may work in, separated by `:` (`;` on Windows). Strongly recommended. |
 
 ## Seeing sessions in jcode Desktop
 

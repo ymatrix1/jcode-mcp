@@ -18,7 +18,7 @@ const truthy = (value: string | undefined) => value === "1" || value === "true";
  *   JCODE_MCP_SOCKET            harness API socket path override
  *   JCODE_MCP_BINARY            jcode binary path override
  *   JCODE_MCP_WORKTREE_ROOT     where spawn_agent creates worktrees (default ~/.jcode-mcp/worktrees)
- *   JCODE_MCP_ALLOWED_ROOTS     colon-separated directories agents may work in (default: unrestricted)
+ *   JCODE_MCP_ALLOWED_ROOTS     directories agents may work in, separated by the platform path delimiter (default: unrestricted)
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const mode = env.JCODE_MCP_MODE ?? "connect";

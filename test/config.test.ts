@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import { test } from "node:test";
 import { loadConfig } from "../src/config.js";
 
@@ -17,7 +18,7 @@ test("reads overrides from the environment", () => {
     JCODE_MCP_AUTOSTART_BRIDGE: "1",
     JCODE_MCP_INHERIT_LOGINS: "0",
     JCODE_MCP_SOCKET: "/tmp/s.sock",
-    JCODE_MCP_ALLOWED_ROOTS: "/a:/b",
+    JCODE_MCP_ALLOWED_ROOTS: ["/a", "/b"].join(path.delimiter),
     JCODE_MCP_WORKTREE_ROOT: "/w",
   });
   assert.equal(c.provider.mode, "launch");
