@@ -3,9 +3,40 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: test (node ${{ matrix.node }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  # Windows is the least tested platform for the jcode SDK (named-pipe
+  # transport), so it reports but does not block merges.
+  test-windows:
+    name: test (windows, non-blocking)
+    runs-on: windows-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -15,3 +46,31 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+
+  # Runs the real jcode binary shipped in @1jehuang/jcode-sdk against
+  # throwaway state. No model credentials are needed or provided.
+  e2e:
+    name: e2e (real jcode binary)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node --test dist/test/e2e.test.js
+        env:
+          JCODE_MCP_E2E: "1"
+          JCODE_NO_TELEMETRY: "1"
+
+  # Single required check for branch protection.
+  ci-result:
+    name: CI result
+    if: always()
+    needs: [test, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          test "${{ needs.test.result }}" = "success" && test "${{ needs.e2e.result }}" = "success"
