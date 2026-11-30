@@ -17,6 +17,17 @@ Claude Desktop / Claude Code
 
 ## Quick install (copy and paste)
 
+### Claude plugin
+
+The plugin bundles the MCP server and the `orchestrate-jcode` skill in one install:
+
+```text
+/plugin marketplace add ymatrix1/jcode-mcp
+/plugin install jcode-mcp@jcode-mcp
+```
+
+Restart Claude Code afterwards. The plugin pins the server to the release tag in `.claude-plugin/plugin.json` (currently `v0.1.0`), so it does not track `main`. It does not set `JCODE_MCP_ALLOWED_ROOTS`; add that variable to the server's environment if you want to limit where agents start. It needs Node 20 or newer, and on native Windows `npx` may need to run through `cmd /c`.
+
 ### Claude Code
 
 Paste this into Claude Code:
