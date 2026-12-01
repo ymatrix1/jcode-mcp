@@ -32,7 +32,14 @@ test("finds the standalone bridge on PATH", () => {
 test("falls back to the api-bridge subcommand when no standalone bridge exists", () => {
   const cmd = resolveBridgeCommand({ binary: "/b/jcode", socketPath: "/s.sock" }, { ...posix, pathEnv: "/usr/bin", exists: () => false });
   assert.deepEqual(cmd, { command: "/b/jcode", args: ["api-bridge", "--api-socket", "/s.sock"] });
-  assert.deepEqual(resolveBridgeCommand({}, { ...posix, pathEnv: "", exists: () => false }), { command: "jcode", args: ["api-bridge"] });
+  assert.deepEqual(resolveBridgeCommand({}, { ...posix, pathEnv: "", exists: () => false, bundled: () => undefined }), { command: "jcode", args: ["api-bridge"] });
+});
+
+test("the fallback uses the SDK's bundled jcode when no binary is configured", () => {
+  const cmd = resolveBridgeCommand({}, { ...posix, pathEnv: "", exists: () => false, bundled: () => "/sdk/bin/jcode" });
+  assert.deepEqual(cmd, { command: "/sdk/bin/jcode", args: ["api-bridge"] });
+  const configured = resolveBridgeCommand({ binary: "/mine/jcode" }, { ...posix, pathEnv: "", exists: () => false, bundled: () => "/sdk/bin/jcode" });
+  assert.equal(configured.command, "/mine/jcode");
 });
 
 test("waitUntilReachable retries until connect succeeds", async () => {

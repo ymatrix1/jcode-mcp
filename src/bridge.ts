@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { bundledJcodeBinary } from "@1jehuang/jcode-sdk";
 
 export interface BridgeCommand {
   command: string;
@@ -21,6 +22,8 @@ export interface ResolveDeps {
   platform?: NodeJS.Platform;
   pathEnv?: string | undefined;
   exists?: (file: string) => boolean;
+  /** The SDK's bundled jcode binary; defaults to the real lookup. */
+  bundled?: () => string | undefined;
 }
 
 const STANDALONE = (platform: NodeJS.Platform) =>
@@ -41,12 +44,13 @@ export function resolveBridgeCommand(options: BridgeOptions, deps: ResolveDeps =
   const p = platform === "win32" ? path.win32 : path.posix;
   const pathEnv = "pathEnv" in deps ? deps.pathEnv : process.env.PATH;
   const standaloneArgs = options.socketPath ? [options.socketPath] : [];
+  const binary = options.binary ?? (deps.bundled ?? bundledJcodeBinary)() ?? undefined;
 
   if (options.bridgeBinary) return { command: options.bridgeBinary, args: standaloneArgs };
 
   const name = STANDALONE(platform);
   const candidates: string[] = [];
-  if (options.binary && p.isAbsolute(options.binary)) candidates.push(p.join(p.dirname(options.binary), name));
+  if (binary && p.isAbsolute(binary)) candidates.push(p.join(p.dirname(binary), name));
   const delimiter = platform === "win32" ? ";" : ":";
   for (const dir of (pathEnv ?? "").split(delimiter)) {
     if (dir) candidates.push(p.join(dir, name));
@@ -55,7 +59,7 @@ export function resolveBridgeCommand(options: BridgeOptions, deps: ResolveDeps =
   if (found) return { command: found, args: standaloneArgs };
 
   return {
-    command: options.binary ?? "jcode",
+    command: binary ?? "jcode",
     args: ["api-bridge", ...(options.socketPath ? ["--api-socket", options.socketPath] : [])],
   };
 }
