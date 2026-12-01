@@ -87,7 +87,7 @@ If the result carries a `warning` about no output, jcode has no working provider
 
 ## Install from source
 
-Requires Node 20 or newer. The jcode runtime ships inside the SDK package, so no separate jcode install is needed (installing jcode yourself works too).
+Requires Node 20 or newer. The jcode runtime ships inside the SDK package, so `launch` mode needs no separate jcode install. In the default `connect` mode, `JCODE_MCP_AUTOSTART_BRIDGE=1` needs a jcode that provides the harness API bridge: on Windows that is the jcode Desktop download (set `JCODE_MCP_BINARY` to its `jcode.exe`, or `JCODE_MCP_BRIDGE_BINARY` to `jcode-harness-api-bridge.exe`), or open jcode Desktop first.
 
 ```sh
 git clone https://github.com/ymatrix1/jcode-mcp
@@ -140,10 +140,11 @@ States: `starting`, `running`, `idle`, `failed`, `cancelled`, `disconnected`, `c
 | Variable | Default | Meaning |
 |---|---|---|
 | `JCODE_MCP_MODE` | `connect` | `connect` attaches to your jcode so sessions are visible in Desktop and the TUI. `launch` starts a private instance (not visible to your own clients, dies with this process). |
-| `JCODE_MCP_AUTOSTART_BRIDGE` | off | Set `1` to start `jcode api-bridge` if nothing is listening. Opening jcode Desktop also starts it. |
+| `JCODE_MCP_AUTOSTART_BRIDGE` | off | Set `1` to start the harness API bridge if nothing is listening (see `JCODE_MCP_BRIDGE_BINARY`). Opening jcode Desktop also starts it. |
 | `JCODE_MCP_INHERIT_LOGINS` | `1` | `launch` mode: copy your provider logins into the private instance. `0` starts with none. |
 | `JCODE_MCP_SOCKET` | SDK default | Harness API socket path. |
 | `JCODE_MCP_BINARY` | bundled | Path to a jcode binary. |
+| `JCODE_MCP_BRIDGE_BINARY` | auto | Bridge executable that autostart runs. Default: `jcode-harness-api-bridge` next to `JCODE_MCP_BINARY` or on `PATH` (the Windows `jcode.exe` has no `api-bridge` subcommand; the jcode Desktop download ships the bridge as `jcode-harness-api-bridge.exe`), else `<jcode> api-bridge`. |
 | `JCODE_MCP_WORKTREE_ROOT` | `~/.jcode-mcp/worktrees` | Where worktrees are created. |
 | `JCODE_MCP_ALLOWED_ROOTS` | unrestricted | Absolute directories agents may start in, separated by `:` (`;` on Windows). Symlinks are resolved. A set but empty value is an error. This limits where an agent starts, not what it can do. Strongly recommended. |
 
