@@ -132,6 +132,9 @@ Optionally copy `skills/orchestrate-jcode` into your skills directory so Claude 
 | `cancel_agent` | Interrupt the current turn. |
 | `close_agent` | Stop tracking; optionally archive the session and remove the worktree. |
 | `list_jcode_sessions` | Sessions the jcode daemon knows, including ones not spawned here. |
+| `restore_jcode_session` | Unhide a session that `close_agent` archived, so it shows in Desktop again. |
+
+In `connect` mode each agent runs on its own connection to the daemon, because the daemon returns the connection's existing session when `create_session` is called twice on one connection. That is what lets agents run in parallel as separate sessions. `launch` mode shares one private instance and one connection.
 
 States: `starting`, `running`, `idle`, `failed`, `cancelled`, `disconnected`, `closed`. After a daemon reload, running agents show `disconnected`; `message_agent` re-attaches and starts a new turn.
 

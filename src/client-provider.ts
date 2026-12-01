@@ -58,6 +58,24 @@ async function open(options: ProviderOptions): Promise<JcodeClient> {
 }
 
 /**
+ * Opens a fresh, dedicated connection on each call, for one agent. The daemon's
+ * `create_session` returns the connection's current session when it already has
+ * one, so agents that must be distinct sessions need distinct connections.
+ * Returns undefined in launch mode, where every connection would start its own
+ * private jcode instance.
+ */
+export function createAgentClientFactory(
+  options: ProviderOptions,
+): ((onClose: () => void) => Promise<JcodeLike>) | undefined {
+  if (options.mode !== "connect") return undefined;
+  return async (onClose) => {
+    const client = await open(options);
+    client.on("close", onClose);
+    return client;
+  };
+}
+
+/**
  * Returns a function that yields a live client, reconnecting after the daemon
  * reloads or restarts. Concurrent callers share one in-flight connection.
  */

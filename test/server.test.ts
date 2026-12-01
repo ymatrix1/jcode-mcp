@@ -32,6 +32,7 @@ test("exposes the expected tools", async () => {
     "list_jcode_sessions",
     "message_agent",
     "respond_permission",
+    "restore_jcode_session",
     "spawn_agent",
     "wait_agents",
   ]);
