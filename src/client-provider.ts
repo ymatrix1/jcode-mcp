@@ -1,6 +1,5 @@
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { JcodeClient, apiSocketPath, bundledJcodeBinary } from "@1jehuang/jcode-sdk";
+import { JcodeClient } from "@1jehuang/jcode-sdk";
+import { startBridge } from "./bridge.js";
 import type { JcodeLike } from "./jcode-like.js";
 
 export interface ProviderOptions {
@@ -12,31 +11,15 @@ export interface ProviderOptions {
    */
   mode: "connect" | "launch";
   socketPath?: string;
-  /** connect mode: start `jcode api-bridge` when nothing is listening. */
+  /** connect mode: start the harness API bridge when nothing is listening. */
   autostartBridge: boolean;
   /** launch mode: copy the user's provider logins into the private instance. */
   inheritLogins: boolean;
   binary?: string;
+  /** connect mode: bridge executable to autostart (JCODE_MCP_BRIDGE_BINARY). */
+  bridgeBinary?: string;
   clientName: string;
   onClose: () => void;
-}
-
-const BRIDGE_WAIT_MS = 15_000;
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function startBridge(options: ProviderOptions): Promise<void> {
-  const socket = options.socketPath ?? apiSocketPath();
-  const binary = options.binary ?? bundledJcodeBinary() ?? "jcode";
-  const args = ["api-bridge", ...(options.socketPath ? ["--api-socket", options.socketPath] : [])];
-  const child = spawn(binary, args, { detached: true, stdio: "ignore" });
-  child.on("error", () => undefined);
-  child.unref();
-  const deadline = Date.now() + BRIDGE_WAIT_MS;
-  while (Date.now() < deadline) {
-    if (existsSync(socket)) return;
-    await sleep(200);
-  }
-  throw new Error(`jcode api-bridge did not create ${socket} within ${BRIDGE_WAIT_MS / 1000}s`);
 }
 
 async function connectOnce(options: ProviderOptions): Promise<JcodeClient> {
@@ -60,11 +43,17 @@ async function open(options: ProviderOptions): Promise<JcodeClient> {
     if (!options.autostartBridge) {
       throw new Error(
         `cannot reach the jcode harness API (${error instanceof Error ? error.message : String(error)}). ` +
-          "Open jcode Desktop, run `jcode api-bridge`, or set JCODE_MCP_AUTOSTART_BRIDGE=1.",
+          "Open jcode Desktop, start the harness API bridge (jcode-harness-api-bridge), or set JCODE_MCP_AUTOSTART_BRIDGE=1.",
       );
     }
-    await startBridge(options);
-    return connectOnce(options);
+    return startBridge(
+      {
+        ...(options.socketPath ? { socketPath: options.socketPath } : {}),
+        ...(options.binary ? { binary: options.binary } : {}),
+        ...(options.bridgeBinary ? { bridgeBinary: options.bridgeBinary } : {}),
+      },
+      () => connectOnce(options),
+    );
   }
 }
 
