@@ -26,7 +26,7 @@ The plugin bundles the MCP server and the `orchestrate-jcode` skill in one insta
 /plugin install jcode-mcp@jcode-mcp
 ```
 
-Restart Claude Code afterwards. The plugin pins the server to the release tag in `.claude-plugin/plugin.json` (currently `v0.1.2`), so it does not track `main`. It does not set `JCODE_MCP_ALLOWED_ROOTS`; add that variable to the server's environment if you want to limit where agents start. It needs Node 20 or newer, and on native Windows `npx` may need to run through `cmd /c`.
+Restart Claude Code afterwards. The plugin pins the server to the release tag in `.claude-plugin/plugin.json` (currently `v0.1.3`), so it does not track `main`. It does not set `JCODE_MCP_ALLOWED_ROOTS`; add that variable to the server's environment if you want to limit where agents start. It needs Node 20 or newer, and on native Windows `npx` may need to run through `cmd /c`.
 
 ### Claude Code
 
