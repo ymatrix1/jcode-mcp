@@ -33,6 +33,12 @@ export interface ManagerOptions {
   worktreeRoot: string;
   /** When set, every working dir and repo must be inside one of these. */
   allowedRoots?: string[];
+  /**
+   * Opens a dedicated connection for one agent. Without it every agent shares
+   * the `getClient` connection, which only works if the daemon hands out a new
+   * session per `create_session` on that connection (it does not in connect mode).
+   */
+  openAgentClient?: (onClose: () => void) => Promise<JcodeLike>;
   now?: () => number;
 }
 
@@ -57,6 +63,8 @@ async function canonical(target: string): Promise<string> {
 export class AgentManager {
   private readonly agents = new Map<string, AgentRecord>();
   private readonly waiters = new Set<() => void>();
+  /** Dedicated connection per agent id; absent when the shared one is used. */
+  private readonly agentClients = new Map<string, JcodeLike>();
   private readonly now: () => number;
 
   constructor(
@@ -84,6 +92,33 @@ export class AgentManager {
     return real;
   }
 
+  /** The connection that owns this agent: its dedicated one, else the shared one. */
+  private async clientFor(rec: AgentRecord): Promise<JcodeLike> {
+    const own = this.agentClients.get(rec.id);
+    if (own) return own;
+    if (this.options.openAgentClient && rec.state === "disconnected") {
+      // The dedicated connection dropped; open a new one and re-attach the session.
+      const client = await this.options.openAgentClient(() => this.handleAgentDisconnect(rec.id));
+      this.agentClients.set(rec.id, client);
+      await client.attachSession(rec.id);
+      return client;
+    }
+    return this.getClient();
+  }
+
+  /** The dedicated connection of one agent dropped (daemon reload or restart). */
+  private handleAgentDisconnect(id: string): void {
+    const rec = this.agents.get(id);
+    this.agentClients.delete(id);
+    if (rec && ACTIVE_STATES.has(rec.state)) this.markDisconnected(rec);
+  }
+
+  private markDisconnected(rec: AgentRecord): void {
+    rec.state = "disconnected";
+    rec.error = "jcode connection closed; the session may still be running in the daemon";
+    this.touch(rec);
+  }
+
   private get(id: string): AgentRecord {
     const rec = this.agents.get(id);
     if (!rec) throw new Error(`unknown agent ${id}; call list_agents`);
@@ -105,7 +140,12 @@ export class AgentManager {
       await this.assertAllowed(await repoToplevel(input.worktree.repo));
     }
     if (input.workingDir) await this.assertAllowed(input.workingDir);
-    const client = await this.getClient();
+    let sessionId: string | undefined;
+    const client = this.options.openAgentClient
+      ? await this.options.openAgentClient(() => {
+          if (sessionId) this.handleAgentDisconnect(sessionId);
+        })
+      : await this.getClient();
     const worktree = input.worktree
       ? await createWorktree(input.worktree, this.options.worktreeRoot)
       : undefined;
@@ -113,13 +153,16 @@ export class AgentManager {
     let session: SessionInfoLike;
     try {
       session = await client.createSession({ workingDir });
+      sessionId = session.session_id;
       const title = input.title ? `${input.label}: ${input.title}` : input.label;
       await client.renameSession(session.session_id, title);
       if (input.model) await client.setModel(session.session_id, input.model);
     } catch (error) {
+      if (this.options.openAgentClient) await client.close().catch(() => undefined);
       if (worktree) await removeWorktree(worktree, true).catch(() => undefined);
       throw error;
     }
+    if (this.options.openAgentClient) this.agentClients.set(session.session_id, client);
     const t = this.now();
     const rec: AgentRecord = {
       id: session.session_id,
@@ -228,7 +271,7 @@ export class AgentManager {
     const rec = this.get(id);
     let history: HistoryMessageLike[] = [];
     if (tail > 0) {
-      const client = await this.getClient();
+      const client = await this.clientFor(rec);
       const raw = await client.peekSession(id, Math.min(tail, 50));
       history = raw.map((m) => ({ role: m.role, content: m.content.slice(-4000) }));
     }
@@ -243,11 +286,13 @@ export class AgentManager {
   async message(id: string, text: string, urgent = false): Promise<AgentSummary> {
     const rec = this.get(id);
     if (rec.state === "closed") throw new Error(`agent ${id} is closed`);
-    const client = await this.getClient();
+    const wasDisconnected = rec.state === "disconnected";
+    const client = await this.clientFor(rec);
     if (ACTIVE_STATES.has(rec.state)) {
       await client.softInterrupt(id, text, urgent);
     } else {
-      if (rec.state === "disconnected") await client.attachSession(id);
+      // clientFor already re-attached when it opened a new dedicated connection.
+      if (wasDisconnected && !this.options.openAgentClient) await client.attachSession(id);
       this.startTurn(rec, client, text);
     }
     return summarize(rec, this.now());
@@ -257,7 +302,7 @@ export class AgentManager {
     const rec = this.get(id);
     if (!ACTIVE_STATES.has(rec.state)) return summarize(rec, this.now());
     rec.cancelRequested = true;
-    const client = await this.getClient();
+    const client = await this.clientFor(rec);
     await client.cancel(id);
     this.touch(rec);
     return summarize(rec, this.now());
@@ -268,7 +313,7 @@ export class AgentManager {
     if (!rec.pendingPermissions.some((p) => p.requestId === requestId)) {
       throw new Error(`no pending permission ${requestId} on agent ${id}`);
     }
-    const client = await this.getClient();
+    const client = await this.clientFor(rec);
     await client.respondToPermission(id, requestId, decision);
     rec.pendingPermissions = rec.pendingPermissions.filter((p) => p.requestId !== requestId);
     this.touch(rec);
@@ -304,7 +349,7 @@ export class AgentManager {
 
   async close(id: string, input: CloseInput = {}): Promise<AgentSummary> {
     const rec = this.get(id);
-    const client = await this.getClient().catch(() => undefined);
+    const client = await this.clientFor(rec).catch(() => undefined);
     if (client && ACTIVE_STATES.has(rec.state)) {
       rec.cancelRequested = true;
       await client.cancel(id).catch(() => undefined);
@@ -313,21 +358,27 @@ export class AgentManager {
       await removeWorktree(rec.worktree, input.force ?? false);
     }
     if (input.archive && client) await client.archiveSession(id);
+    const own = this.agentClients.get(id);
+    this.agentClients.delete(id);
+    if (own) await own.close().catch(() => undefined);
     rec.state = "closed";
     this.touch(rec);
     this.agents.delete(id);
     return summarize(rec, this.now());
   }
 
-  /** Called when the jcode connection drops (daemon reload or restart). */
+  /** Called when the shared jcode connection drops. Agents with their own connection are unaffected. */
   handleDisconnect(): void {
     for (const rec of this.agents.values()) {
-      if (ACTIVE_STATES.has(rec.state)) {
-        rec.state = "disconnected";
-        rec.error = "jcode connection closed; the session may still be running in the daemon";
-        this.touch(rec);
-      }
+      if (ACTIVE_STATES.has(rec.state) && !this.agentClients.has(rec.id)) this.markDisconnected(rec);
     }
+  }
+
+  /** Brings back a session hidden by close_agent with archive=true. */
+  async restoreJcodeSession(id: string): Promise<{ restored: string }> {
+    const client = await this.getClient();
+    await client.restoreSession(id);
+    return { restored: id };
   }
 
   async listJcodeSessions(limit = 50): Promise<SessionInfoLike[]> {

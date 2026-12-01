@@ -173,5 +173,14 @@ export function createServer(manager: AgentManager, version: string): McpServer 
     tool((a: { limit?: number }) => manager.listJcodeSessions(a.limit ?? 50)),
   );
 
+  server.registerTool(
+    "restore_jcode_session",
+    {
+      description: "Unhide a jcode session that close_agent archived (archive=true), so it shows in Desktop again.",
+      inputSchema: { id: z.string().min(1).describe("jcode session id") },
+    },
+    tool((a: { id: string }) => manager.restoreJcodeSession(a.id)),
+  );
+
   return server;
 }

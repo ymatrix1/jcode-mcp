@@ -235,3 +235,110 @@ test("a subdirectory of a repo outside the roots cannot be used to create a work
     /outside JCODE_MCP_ALLOWED_ROOTS/,
   );
 });
+
+function setupPerAgent() {
+  const shared = new FakeClient(true);
+  const opened: FakeClient[] = [];
+  const closes: string[] = [];
+  const manager = new AgentManager(async () => shared, {
+    worktreeRoot: mkdtempSync(path.join(os.tmpdir(), "jcode-mcp-wt-")),
+    openAgentClient: async (onClose) => {
+      const client = new FakeClient(true);
+      client.on("close", onClose);
+      client.on("close", () => closes.push(`c${opened.length}`));
+      opened.push(client);
+      return client;
+    },
+  });
+  return { shared, opened, manager, closes };
+}
+
+test("without per-agent connections the daemon quirk makes two agents share one session", async () => {
+  const client = new FakeClient(true);
+  const manager = new AgentManager(async () => client, { worktreeRoot: mkdtempSync(path.join(os.tmpdir(), "jcode-mcp-wt-")) });
+  const a = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  const b = await manager.spawn({ label: "b", prompt: "p", workingDir: "/tmp" });
+  assert.equal(a.id, b.id);
+});
+
+test("each agent gets its own connection and therefore its own session", async () => {
+  const { opened, manager } = setupPerAgent();
+  const a = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  const b = await manager.spawn({ label: "b", prompt: "p", workingDir: "/tmp" });
+  assert.notEqual(a.id, b.id);
+  assert.equal(opened.length, 2);
+  assert.deepEqual(opened[0]!.names(), ["createSession", "renameSession", "run"]);
+  assert.deepEqual(opened[1]!.names(), ["createSession", "renameSession", "run"]);
+});
+
+test("message, cancel and permissions go through the agent's own connection", async () => {
+  const { opened, shared, manager } = setupPerAgent();
+  const a = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  const b = await manager.spawn({ label: "b", prompt: "p", workingDir: "/tmp" });
+  await manager.message(b.id, "steer");
+  await manager.cancel(a.id);
+  assert.ok(opened[1]!.names().includes("softInterrupt"));
+  assert.ok(opened[0]!.names().includes("cancel"));
+  assert.ok(!opened[0]!.names().includes("softInterrupt"));
+  assert.deepEqual(shared.names(), []);
+});
+
+test("one agent's connection dropping disconnects only that agent", async () => {
+  const { opened, manager } = setupPerAgent();
+  const a = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  const b = await manager.spawn({ label: "b", prompt: "p", workingDir: "/tmp" });
+  await opened[0]!.close();
+  assert.equal(manager.status(a.id).state, "disconnected");
+  assert.equal(manager.status(b.id).state, "running");
+});
+
+test("the shared connection dropping leaves agents with their own connection running", async () => {
+  const { manager } = setupPerAgent();
+  const a = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  manager.handleDisconnect();
+  assert.equal(manager.status(a.id).state, "running");
+});
+
+test("messaging a disconnected agent opens a new connection and re-attaches", async () => {
+  const { opened, manager } = setupPerAgent();
+  const a = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  await opened[0]!.close();
+  const summary = await manager.message(a.id, "again");
+  assert.equal(summary.state, "running");
+  assert.equal(opened.length, 2);
+  assert.deepEqual(opened[1]!.names(), ["attachSession", "run"]);
+});
+
+test("closing an agent closes its connection and archive hides only its session", async () => {
+  const { opened, shared, manager } = setupPerAgent();
+  const a = await manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" });
+  const b = await manager.spawn({ label: "b", prompt: "p", workingDir: "/tmp" });
+  let closed = 0;
+  opened[0]!.on("close", () => (closed += 1));
+  await manager.close(a.id, { archive: true });
+  assert.equal(closed, 1);
+  assert.deepEqual(opened[0]!.calls.filter((c) => c[0] === "archiveSession"), [["archiveSession", a.id]]);
+  assert.equal(manager.status(b.id).state, "running");
+  assert.deepEqual(shared.names(), []);
+});
+
+test("a failed spawn closes the connection it opened", async () => {
+  const { opened, manager, closes } = setupPerAgent();
+  const original = FakeClient.prototype.renameSession;
+  FakeClient.prototype.renameSession = async () => {
+    throw new Error("rename failed");
+  };
+  try {
+    await assert.rejects(manager.spawn({ label: "a", prompt: "p", workingDir: "/tmp" }), /rename failed/);
+  } finally {
+    FakeClient.prototype.renameSession = original;
+  }
+  assert.equal(opened.length, 1);
+  assert.deepEqual(closes, ["c1"]);
+});
+
+test("restoreJcodeSession asks the daemon to unarchive the session", async () => {
+  const { shared, manager } = setupPerAgent();
+  assert.deepEqual(await manager.restoreJcodeSession("session_x"), { restored: "session_x" });
+  assert.deepEqual(shared.calls, [["restoreSession", "session_x"]]);
+});

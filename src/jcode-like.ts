@@ -50,6 +50,7 @@ export interface JcodeLike {
   peekSession(sessionId: string, limit?: number): Promise<HistoryMessageLike[]>;
   attachSession(sessionId: string): Promise<SessionInfoLike>;
   archiveSession(sessionId: string): Promise<void>;
+  restoreSession(sessionId: string): Promise<void>;
   listSessions(options?: { includeArchived?: boolean; limit?: number }): Promise<SessionInfoLike[]>;
   close(): Promise<void>;
   on(event: "close", listener: (error?: Error) => void): unknown;

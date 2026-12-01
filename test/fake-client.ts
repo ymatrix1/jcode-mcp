@@ -22,12 +22,24 @@ export class FakeClient extends EventEmitter implements JcodeLike {
   readonly runs: PendingRun[] = [];
   readonly sessions = new Map<string, SessionInfoLike>();
   history: HistoryMessageLike[] = [];
-  private counter = 0;
+  private static counter = 0;
+  private current: SessionInfoLike | undefined;
+
+  /**
+   * Mimics the real daemon: create_session on a connection that already has a
+   * session returns that same session. Off by default so older tests keep their
+   * one-client-many-sessions shape.
+   */
+  constructor(private readonly oneSessionPerConnection = false) {
+    super();
+  }
 
   async createSession(options: { workingDir?: string }): Promise<SessionInfoLike> {
-    const id = `session_${++this.counter}`;
+    if (this.oneSessionPerConnection && this.current) return this.current;
+    const id = `session_${++FakeClient.counter}`;
     const info: SessionInfoLike = { session_id: id, status: "idle", ...(options.workingDir ? { working_dir: options.workingDir } : {}) };
     this.sessions.set(id, info);
+    this.current = info;
     this.calls.push(["createSession", options]);
     return info;
   }
@@ -70,6 +82,9 @@ export class FakeClient extends EventEmitter implements JcodeLike {
   }
   async archiveSession(id: string): Promise<void> {
     this.calls.push(["archiveSession", id]);
+  }
+  async restoreSession(id: string): Promise<void> {
+    this.calls.push(["restoreSession", id]);
   }
   async listSessions(): Promise<SessionInfoLike[]> {
     return [...this.sessions.values()];
