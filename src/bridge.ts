@@ -37,6 +37,8 @@ const STANDALONE = (platform: NodeJS.Platform) =>
 export function resolveBridgeCommand(options: BridgeOptions, deps: ResolveDeps = {}): BridgeCommand {
   const platform = deps.platform ?? process.platform;
   const exists = deps.exists ?? existsSync;
+  // Path rules follow the target platform, not the machine running the code.
+  const p = platform === "win32" ? path.win32 : path.posix;
   const pathEnv = "pathEnv" in deps ? deps.pathEnv : process.env.PATH;
   const standaloneArgs = options.socketPath ? [options.socketPath] : [];
 
@@ -44,10 +46,10 @@ export function resolveBridgeCommand(options: BridgeOptions, deps: ResolveDeps =
 
   const name = STANDALONE(platform);
   const candidates: string[] = [];
-  if (options.binary && path.isAbsolute(options.binary)) candidates.push(path.join(path.dirname(options.binary), name));
+  if (options.binary && p.isAbsolute(options.binary)) candidates.push(p.join(p.dirname(options.binary), name));
   const delimiter = platform === "win32" ? ";" : ":";
   for (const dir of (pathEnv ?? "").split(delimiter)) {
-    if (dir) candidates.push(path.join(dir, name));
+    if (dir) candidates.push(p.join(dir, name));
   }
   const found = candidates.find((candidate) => exists(candidate));
   if (found) return { command: found, args: standaloneArgs };

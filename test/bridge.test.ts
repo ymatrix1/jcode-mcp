@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import path from "node:path";
 import { test } from "node:test";
 import { resolveBridgeCommand, waitUntilReachable } from "../src/bridge.js";
 import { loadConfig } from "../src/config.js";
@@ -18,15 +17,14 @@ test("without a socket override the standalone bridge gets no arguments", () => 
 });
 
 test("finds jcode-harness-api-bridge.exe next to the jcode binary on Windows", () => {
-  const dir = path.join("C:", "jcode");
-  const expected = path.join(dir, "jcode-harness-api-bridge.exe");
-  const cmd = resolveBridgeCommand({ binary: path.join(dir, "jcode.exe") }, { ...win, pathEnv: "", exists: (f) => f === expected });
+  const expected = String.raw`C:\jcode\jcode-harness-api-bridge.exe`;
+  const cmd = resolveBridgeCommand({ binary: String.raw`C:\jcode\jcode.exe` }, { ...win, pathEnv: "", exists: (f) => f === expected });
   assert.equal(cmd.command, expected);
   assert.deepEqual(cmd.args, []);
 });
 
 test("finds the standalone bridge on PATH", () => {
-  const found = path.join("/opt/bin", "jcode-harness-api-bridge");
+  const found = "/opt/bin/jcode-harness-api-bridge";
   const cmd = resolveBridgeCommand({}, { ...posix, pathEnv: ["/usr/bin", "/opt/bin"].join(":"), exists: (f) => f === found });
   assert.equal(cmd.command, found);
 });
