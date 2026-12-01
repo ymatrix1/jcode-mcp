@@ -1,7 +1,7 @@
 {
   "name": "jcode-mcp",
   "description": "Orchestrate parallel jcode agent sessions from Claude: MCP server plus the orchestrate-jcode skill.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": {
     "name": "ymatrix1",
     "url": "https://github.com/ymatrix1"
@@ -13,7 +13,7 @@
   "mcpServers": {
     "jcode": {
       "command": "npx",
-      "args": ["-y", "github:ymatrix1/jcode-mcp#v0.1.1"],
+      "args": ["-y", "github:ymatrix1/jcode-mcp#v0.1.2"],
       "env": {
         "JCODE_MCP_AUTOSTART_BRIDGE": "1"
       }
